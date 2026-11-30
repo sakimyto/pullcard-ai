@@ -5,6 +5,7 @@ import {
   GLOW_SPEC,
   GLOW_STYLES,
 } from './card/customization'
+import { GA4_INLINE_SCRIPT } from './ga4'
 import { SITE_HEADER, SITE_SCRIPT, SITE_STYLES, THEME_INIT } from './site-design'
 import { themes } from './svg/themes'
 
@@ -109,6 +110,7 @@ export function renderLandingPage(): string {
   <meta name="theme-color" content="#171c30" />
   <script data-theme-init>${THEME_INIT}</script>
   <script data-site-chrome>${SITE_SCRIPT}</script>
+  <script data-ga4>${GA4_INLINE_SCRIPT}</script>
   <style>
     ${SITE_STYLES}
     * { margin: 0; padding: 0; box-sizing: border-box }
