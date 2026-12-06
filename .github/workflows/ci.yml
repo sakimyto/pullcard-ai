@@ -31,6 +31,9 @@ jobs:
       - name: Install dependencies (frozen)
         run: bun install --frozen-lockfile
 
+      - name: Agent docs hygiene
+        run: python3 scripts/check-agent-docs-hygiene.py
+
       - name: Typecheck
         run: bun run typecheck
 

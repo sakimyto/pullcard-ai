@@ -21,6 +21,8 @@ def main() -> int:
                 continue
             if BAD_RE.search(rel):
                 errs.append(f"disallowed throwaway/meeting markdown: {rel}")
+    if agents.exists() and agents.stat().st_size > 2400:
+        errs.append(f"AGENTS.md exceeds 2400B ({agents.stat().st_size}B)")
     if errs:
         for e in errs:
             print(f"FAIL: {e}", file=sys.stderr)
