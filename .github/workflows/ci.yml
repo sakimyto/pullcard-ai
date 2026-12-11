@@ -28,6 +28,9 @@ jobs:
         with:
           bun-version: latest
 
+      - name: Verify card.escape-svg-label
+        run: bun --no-env-file --no-install .github/audit/card-escape-svg-label.mjs
+
       - name: Install dependencies (frozen)
         run: bun install --frozen-lockfile
 
