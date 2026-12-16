@@ -20,6 +20,7 @@ export function discoveryResponse(request: Request): Response | null {
       'Content-Type': type,
       'Cache-Control': 'public, max-age=3600',
       'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
     },
   })
 }
