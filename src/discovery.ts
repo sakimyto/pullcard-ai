@@ -13,13 +13,21 @@ export function discoveryResponse(request: Request): Response | null {
   const path = new URL(request.url).pathname
   if (!Object.hasOwn(pages, path)) return null
   if (request.method !== 'GET' && request.method !== 'HEAD')
-    return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } })
+    return new Response(null, {
+      status: 405,
+      headers: {
+        Allow: 'GET, HEAD',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+      },
+    })
   const { body, type } = pages[path]
   return new Response(request.method === 'HEAD' ? null : body, {
     headers: {
       'Content-Type': type,
       'Cache-Control': 'public, max-age=3600',
       'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
     },
   })
 }

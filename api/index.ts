@@ -89,14 +89,14 @@ function parseParams(url: URL) {
 function badRequestResponse(message: string): Response {
   return new Response(message, {
     status: 400,
-    headers: { 'Cache-Control': 'public, max-age=3600' },
+    headers: { 'Cache-Control': 'public, max-age=3600', ...BASE_SECURITY_HEADERS },
   })
 }
 
 function notFoundResponse(): Response {
   return new Response('User not found', {
     status: 404,
-    headers: { 'Cache-Control': 'public, max-age=3600' },
+    headers: { 'Cache-Control': 'public, max-age=3600', ...BASE_SECURITY_HEADERS },
   })
 }
 
@@ -279,7 +279,7 @@ function rateLimitedResponse(): Response {
   // on the Cloudflare Workers runtime (validation error 10021).
   return new Response('Rate limit exceeded', {
     status: 429,
-    headers: { 'Retry-After': '60' },
+    headers: { 'Retry-After': '60', ...BASE_SECURITY_HEADERS },
   })
 }
 
@@ -289,15 +289,61 @@ function rateLimitedResponse(): Response {
 // worker 名を変えるとこのホストが dead になる（wrangler.toml 側のコメントも参照）
 const LEGACY_HOSTS = new Set(['devcard-ai.sakimyto.workers.dev', 'devcard.sakimyto.com'])
 
+// 全レスポンス共通の最小ヘッダ。nosniff は PNG/SVG/JSON の取り違え防止、
+// Referrer-Policy は LP や OGP HTML からの遷移時に不要な Referer が外へ漏れないようにする
+const BASE_SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+} as const
+
+// LP が実際に使うオリジンだけを許す HTML 用 CSP:
+// - インライン <script>/<style> が4本あるので 'unsafe-inline' が必要
+// - gtag.js は googletagmanager.com から動的ロード、計測送信は
+//   google-analytics.com / analytics.google.com / googletagmanager.com へ
+//   （sendBeacon/fetch が主経路で、画像ピクセルがフォールバック）
+// - fetch('/api/gallery')・/fonts/*・同一オリジンの SVG/PNG は 'self'
+// - frame-ancestors/base-uri/object-src は防御の固定三要素
+const HTML_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com",
+  "font-src 'self'",
+  "connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "object-src 'none'",
+].join('; ')
+
+const PERMISSIONS_POLICY =
+  'camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=(), display-capture=(), serial=(), hid=()'
+
+// text/html を返す2経路（LP・bot 用 OGP HTML）の共通ヘッダ。
+// XFO/frame-ancestors は <img> 埋め込みには効かないのでバッジ配信とは無関係 —
+// ここに付けるのは HTML を iframe に載せられないようにするため
+function htmlHeaders(cacheControl: string): Record<string, string> {
+  return {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': cacheControl,
+    ...BASE_SECURITY_HEADERS,
+    'X-Frame-Options': 'DENY',
+    'Permissions-Policy': PERMISSIONS_POLICY,
+    'Content-Security-Policy': HTML_CSP,
+  }
+}
+
 // 画像レスポンス共通のヘッダ。SVG は LP と同一オリジンで配られるため、直接開かれたときに
 // スクリプト文脈を持たないことを CSP で明示する（中身は全部エスケープ済みだが、
 // 「エスケープが完璧である」ことに単独で依存しない）。nosniff は PNG/SVG の取り違え防止。
+// XFO や frame-ancestors は付けない — <img> 埋め込みには効かず、
+// バッジは他サイトの README に載るのが主用途なので余計な制約を増やさない
 function imageHeaders(contentType: string, cacheControl: string): Record<string, string> {
   return {
     'Content-Type': contentType,
     'Cache-Control': cacheControl,
     'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
-    'X-Content-Type-Options': 'nosniff',
+    ...BASE_SECURITY_HEADERS,
   }
 }
 
@@ -330,14 +376,17 @@ export default {
 
     if (Object.hasOwn(SITE_ASSETS, pathname)) {
       if (req.method !== 'GET' && req.method !== 'HEAD')
-        return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } })
+        return new Response(null, {
+          status: 405,
+          headers: { Allow: 'GET, HEAD', ...BASE_SECURITY_HEADERS },
+        })
       const asset = SITE_ASSETS[pathname]
       return new Response(req.method === 'HEAD' ? null : asset.data, {
         headers: {
           'Content-Type': asset.contentType,
           'Content-Length': String(asset.data.byteLength),
           'Cache-Control': 'public, max-age=86400',
-          'X-Content-Type-Options': 'nosniff',
+          ...BASE_SECURITY_HEADERS,
         },
       })
     }
@@ -356,7 +405,7 @@ export default {
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'public, max-age=60',
-          'X-Content-Type-Options': 'nosniff',
+          ...BASE_SECURITY_HEADERS,
         },
       })
       ctx.waitUntil(cache.put(galleryKey, res.clone()))
@@ -394,7 +443,10 @@ export default {
         return res
       } catch (error) {
         console.error('SVG to PNG conversion failed:', error)
-        return new Response('Image generation failed', { status: 500 })
+        return new Response('Image generation failed', {
+          status: 500,
+          headers: { ...BASE_SECURITY_HEADERS },
+        })
       }
     }
 
@@ -415,12 +467,7 @@ export default {
         const baseUrl = `${url.protocol}//${url.host}`
         const html = renderOgpHtml(user, baseUrl, theme, glow)
         return new Response(html, {
-          headers: {
-            'Content-Type': 'text/html; charset=utf-8',
-            'Cache-Control': 'public, max-age=3600, s-maxage=3600',
-            'X-Content-Type-Options': 'nosniff',
-            'Referrer-Policy': 'strict-origin-when-cross-origin',
-          },
+          headers: htmlHeaders('public, max-age=3600, s-maxage=3600'),
         })
       }
     }
@@ -430,12 +477,7 @@ export default {
     if (invalidUser) return badRequestResponse('Invalid user parameter')
     if (!user && pathname === '/') {
       return new Response(renderLandingPage(), {
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'public, max-age=3600, s-maxage=3600',
-          'X-Content-Type-Options': 'nosniff',
-          'Referrer-Policy': 'strict-origin-when-cross-origin',
-        },
+        headers: htmlHeaders('public, max-age=3600, s-maxage=3600'),
       })
     }
     // 空 user がランディング以外に流れたら GitHub API に触れる前に 400 で止める

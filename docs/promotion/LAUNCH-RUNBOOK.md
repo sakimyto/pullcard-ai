@@ -46,9 +46,9 @@
 - ⚠️ 画像添付は手動（Reddit は画像を URL で渡せない）→ Claude が絶対パスを提示、ユーザーが添付
 - ⚠️ 本文は貼り付け（画像投稿はマークダウン本文を後入力）
 
-画像絶対パス:
-- 縦カード: `/Users/sakimyto/_pjsc/devcard-ai/docs/promotion/launch-assets/card-sakimyto.png`
-- テーマ比較: `/Users/sakimyto/_pjsc/devcard-ai/docs/promotion/launch-assets/theme-grid.png`
+画像パス（リポジトリルートからの相対）:
+- 縦カード: `docs/promotion/launch-assets/card-sakimyto.png`
+- テーマ比較: `docs/promotion/launch-assets/theme-grid.png`
 
 ---
 

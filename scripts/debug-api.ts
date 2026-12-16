@@ -185,7 +185,7 @@ async function main() {
     console.log("\n  Alternatively, sakimyto's public repos genuinely do not contain")
     console.log('  CLAUDE.md / .claude / .cursorrules / .cursor/rules /')
     console.log('  .github/copilot-instructions.md / AGENTS.md at HEAD of their default branch.')
-    console.log('\n  Check: does ~/sakimemo or ~/devcard-ai have CLAUDE.md at repo root?')
+    console.log('\n  Check: does ~/your-repo have CLAUDE.md at repo root?')
     console.log('  These repos may be PRIVATE - the query only fetches PUBLIC repos.')
   } else {
     console.log(
