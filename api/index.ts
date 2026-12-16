@@ -290,8 +290,7 @@ function rateLimitedResponse(): Response {
 const LEGACY_HOSTS = new Set(['devcard-ai.sakimyto.workers.dev', 'devcard.sakimyto.com'])
 
 // 全レスポンス共通の最小ヘッダ。nosniff は PNG/SVG/JSON の取り違え防止、
-// Referrer-Policy はバッジ埋め込み先の README から第三者的な Referer が
-// 漏れない範囲に絞る
+// Referrer-Policy は LP や OGP HTML からの遷移時に不要な Referer が外へ漏れないようにする
 const BASE_SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
