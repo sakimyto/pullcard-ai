@@ -4,8 +4,11 @@ import worker from '../api/index'
 import { discoveryResponse } from '../src/discovery'
 
 afterEach(() => vi.unstubAllGlobals())
+const DISCOVERY_PATHS = ['/robots.txt', '/sitemap.xml', '/llms.txt', '/.well-known/llms.txt']
+
 async function verify(handler: typeof discoveryResponse) {
-  for (const path of ['/robots.txt', '/sitemap.xml'])
+  const llmsBodies: Record<string, string> = {}
+  for (const path of DISCOVERY_PATHS)
     for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH']) {
       const response = handler(
         new Request(`https://pullcard.sakimyto.com${path}?user=untrusted&other=%3Cscript%3E`, {
@@ -29,30 +32,46 @@ async function verify(handler: typeof discoveryResponse) {
             body.includes('Sitemap: https://pullcard.sakimyto.com/sitemap.xml'),
             'CD3 canonical sitemap',
           )
-        } else
+        } else if (path === '/sitemap.xml') {
           assert.equal(
             body.match(/<loc>(.*?)<\/loc>/)?.[1],
             'https://pullcard.sakimyto.com/',
             'CD3 canonical landing only',
           )
+        } else {
+          assert(body.includes('# PullCard AI'), 'CD4 llms heading')
+          assert(body.includes('https://pullcard.sakimyto.com/'), 'CD4 canonical landing')
+          assert(body.includes('https://sakimyto.com/lab/pullcard'), 'CD4 experiment record link')
+          llmsBodies[path] = body
+        }
         assert(!body.includes('untrusted'), 'CD3 no query reflection')
       }
     }
+  assert.equal(
+    llmsBodies['/llms.txt'],
+    llmsBodies['/.well-known/llms.txt'],
+    'CD4 well-known llms.txt parity',
+  )
   assert.equal(
     handler(new Request('https://pullcard.sakimyto.com/robots.txt/extra')),
     null,
     'CD2 exact path only',
   )
+  assert.equal(
+    handler(new Request('https://pullcard.sakimyto.com/llms.txt/extra')),
+    null,
+    'CD2 exact llms path only',
+  )
 }
-describe('CD1–3 crawler discovery', () => {
-  it('uses actual response code for the 12 method/path states', async () =>
+describe('CD1–4 crawler discovery', () => {
+  it('uses actual response code for the 24 method/path states', async () =>
     verify(discoveryResponse))
   for (const host of [
     'pullcard.sakimyto.com',
     'devcard.sakimyto.com',
     'devcard-ai.sakimyto.workers.dev',
   ])
-    for (const path of ['/robots.txt', '/sitemap.xml'])
+    for (const path of DISCOVERY_PATHS)
       for (const method of ['GET', 'HEAD', 'POST']) {
         it(`${host} ${method} ${path} keeps redirects and avoids all app resources`, async () => {
           const env = new Proxy(
@@ -92,13 +111,14 @@ describe('CD1–3 crawler discovery', () => {
       }
 })
 
-it('CD1–3 rejects four valid broken implementations with the same HTTP oracle', async () => {
+it('CD1–4 rejects five valid broken implementations with the same HTTP oracle', async () => {
   const source = discoveryResponse.toString()
   for (const [from, to] of [
     ["request.method !== 'GET' && request.method !== 'HEAD'", 'false'],
     ["request.method === 'HEAD' ? null : body", 'body'],
     ['https://pullcard.sakimyto.com/', 'https://wrong.invalid/'],
     ['OAI-SearchBot', 'GPTBot'],
+    ['https://sakimyto.com/lab/pullcard', 'https://wrong.invalid/lab/pullcard'],
   ]) {
     const anchor = source.includes(from) ? from : from.replaceAll("'", '"')
     assert(source.includes(anchor), `CD mutation anchor ${from}`)
