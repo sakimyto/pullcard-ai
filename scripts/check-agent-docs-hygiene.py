@@ -2,35 +2,51 @@
 """Check contributor docs, repository links, and local skill mirrors."""
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import sys
+import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_DOCS_MD = 8
 FEATURE_MAP = "docs/FEATURE_MAP.md"
+CHECKED_DOCS = ("AGENTS.md", FEATURE_MAP, "SECURITY.md", "README.md")
+MIN_SECURITY_SECTIONS = 3
+# Split so that searching the repository for the prefix finds only real leaks.
+HOST_PATH = "/" + "Users/"
 BAD_RE = re.compile(
     r"^docs/(?:superpowers|plans|execution-notes|drafts|proposals|reports)/"
-    r"|(?:^|[/._-])(?:meetings?|minutes|mtg|議事録|transcript|conversation-history)(?:[._/-]|$)",
+    r"|(?:^|[/._-])(?:meetings?|minutes|mtg|\u8b70\u4e8b\u9332|transcript|conversation-history)(?:[._/-]|$)",
     re.I,
 )
-CODE_RE = re.compile(
-    r"^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?^ {0,3}\1[ \t]*$|`[^`\n]*`|<!--.*?-->",
-    re.M | re.S,
-)
-LINK_RE = re.compile(r"(?:\[[^\]\n]*\]\(\s*|^ {0,3}\[[^\]\n]+\]:\s*)(?:<([^>]+)>|([^\s)]+))", re.M)
+FENCE = r"^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?^ {0,3}\1[ \t]*$"
+FENCE_RE = re.compile(FENCE, re.M | re.S)
+CODE_RE = re.compile(FENCE + r"|`[^`\n]*`|<!--.*?-->", re.M | re.S)
+LINK_RE = re.compile(r"(?:\]\(\s*|^ {0,3}\[[^\]\n]+\]:\s*)(?:<([^>]+)>|([^\s)]+))", re.M)
 
 
-def check_links(source: Path, errors: list[str]) -> None:
-    name = source.relative_to(ROOT)
+def check_doc(root: Path, name: str, errors: list[str]) -> None:
+    source = root / name
     if not source.is_file():
         errors.append(f"missing {name}")
         return
 
-    text = CODE_RE.sub("", source.read_text(encoding="utf-8"))
-    if source.name == "AGENTS.md" and not re.search(
+    raw = source.read_text(encoding="utf-8")
+    if HOST_PATH in raw:
+        errors.append(f"{name} contains a host-local {HOST_PATH} path")
+    if name == "SECURITY.md":
+        sections = len(re.findall(r"^## \S", FENCE_RE.sub("", raw), re.M))
+        if sections < MIN_SECURITY_SECTIONS:
+            errors.append(
+                f"{name} has {sections} level-2 headings, needs at least {MIN_SECURITY_SECTIONS}"
+            )
+
+    text = CODE_RE.sub("", raw)
+    if name == "AGENTS.md" and not re.search(
         rf"(?<!!)\[[^\]\n]+\]\({re.escape(FEATURE_MAP)}\)", text
     ):
         errors.append(f"AGENTS.md must link to {FEATURE_MAP}")
@@ -41,13 +57,13 @@ def check_links(source: Path, errors: list[str]) -> None:
         if url.scheme or url.netloc or not url.path:
             continue
         target = (source.parent / unquote(url.path)).resolve()
-        if not target.is_relative_to(ROOT) or not target.exists():
+        if not target.is_relative_to(root) or not target.exists():
             errors.append(f"{name}: invalid local link {link}")
 
 
-def check_skills(errors: list[str]) -> None:
-    agents = ROOT / ".agents/skills"
-    claude = ROOT / ".claude/skills"
+def check_skills(root: Path, errors: list[str]) -> None:
+    agents = root / ".agents/skills"
+    claude = root / ".claude/skills"
     if not any(path.exists() or path.is_symlink() for path in (agents, claude)):
         return
     if not agents.is_dir() or not claude.is_dir():
@@ -56,13 +72,13 @@ def check_skills(errors: list[str]) -> None:
     for link, other in ((agents, claude), (claude, agents)):
         if link.is_symlink():
             if os.readlink(link) != f"../{other.parent.name}/skills" or other.is_symlink():
-                errors.append(f"{link.relative_to(ROOT)} must link to ../{other.parent.name}/skills")
+                errors.append(f"{link.relative_to(root)} must link to ../{other.parent.name}/skills")
             return
 
     files = {
-        path.relative_to(root)
-        for root in (agents, claude)
-        for path in root.rglob("*")
+        path.relative_to(mirror)
+        for mirror in (agents, claude)
+        for path in mirror.rglob("*")
         if path.is_file() or path.is_symlink()
     }
     for name in sorted(files):
@@ -73,29 +89,111 @@ def check_skills(errors: list[str]) -> None:
             errors.append(f"skill mirrors differ: {name}")
 
 
-def main() -> int:
+def collect_errors(root: Path) -> list[str]:
     errors: list[str] = []
     for name, limit in (("AGENTS.md", 2400), ("CLAUDE.md", 450)):
-        path = ROOT / name
+        path = root / name
         if path.is_file() and path.stat().st_size > limit:
             errors.append(f"{name} exceeds {limit}B ({path.stat().st_size}B)")
 
-    docs = sorted(path for path in (ROOT / "docs").rglob("*.md") if path.is_file())
+    docs = sorted(path for path in (root / "docs").rglob("*.md") if path.is_file())
     if len(docs) > MAX_DOCS_MD:
         errors.append(f"docs contains {len(docs)} Markdown files, limit is {MAX_DOCS_MD}")
     for path in docs:
-        name = path.relative_to(ROOT).as_posix()
+        name = path.relative_to(root).as_posix()
         if BAD_RE.search(name):
             errors.append(f"disallowed throwaway/meeting markdown: {name}")
 
-    for name in ("AGENTS.md", FEATURE_MAP, "SECURITY.md"):
-        check_links(ROOT / name, errors)
-    check_skills(errors)
+    for name in CHECKED_DOCS:
+        check_doc(root, name, errors)
+    check_skills(root, errors)
+    return errors
+
+
+def self_check() -> list[str]:
+    """Break a valid sample tree one way at a time and compare the reported errors."""
+    sample = {
+        "AGENTS.md": f"[Feature map]({FEATURE_MAP})\n",
+        FEATURE_MAP: "[Security](../SECURITY.md)\n",
+        "SECURITY.md": "## Access\n\n## Storage\n\n## Deployment\n",
+        "README.md": "[Security](SECURITY.md#access)\n",
+    }
+
+    def append(name: str, text: str) -> Callable[[Path], None]:
+        def mutate(root: Path) -> None:
+            with (root / name).open("a", encoding="utf-8") as file:
+                file.write(text)
+
+        return mutate
+
+    def drop_section(root: Path) -> None:
+        fenced = "```markdown\n## Example\n```\n"
+        (root / "SECURITY.md").write_text(f"## Access\n\n## Storage\n\n{fenced}", encoding="utf-8")
+
+    def fill_docs(root: Path) -> None:
+        for index in range(MAX_DOCS_MD):
+            (root / f"docs/extra-{index}.md").touch()
+
+    fenced_path = f"\n```sh\ncd {HOST_PATH}someone/x\n```\n"
+    cases: list[tuple[str, Callable[[Path], None], list[str]]] = [
+        ("valid docs", lambda root: None, []),
+        (
+            "too few security sections",
+            drop_section,
+            [f"SECURITY.md has 2 level-2 headings, needs at least {MIN_SECURITY_SECTIONS}"],
+        ),
+        (
+            "too many docs",
+            fill_docs,
+            [f"docs contains {MAX_DOCS_MD + 1} Markdown files, limit is {MAX_DOCS_MD}"],
+        ),
+    ]
+    for name in sample:
+        cases += [
+            (
+                f"host path in {name}",
+                append(name, fenced_path),
+                [f"{name} contains a host-local {HOST_PATH} path"],
+            ),
+            (
+                f"broken link in {name}",
+                append(name, "\n[missing](missing.md)\n"),
+                [f"{name}: invalid local link missing.md"],
+            ),
+            (
+                f"broken badge link in {name}",
+                append(name, "\n[![badge](https://example.com/badge.svg)](missing.md)\n"),
+                [f"{name}: invalid local link missing.md"],
+            ),
+        ]
+
+    failures: list[str] = []
+    for label, mutate, expected in cases:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "docs").mkdir()
+            for name, text in sample.items():
+                (root / name).write_text(text, encoding="utf-8")
+            mutate(root)
+            actual = collect_errors(root)
+        if actual != expected:
+            failures.append(f"self-check {label}: expected {expected}, got {actual}")
+    return failures
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--self-check", action="store_true", help="test the checks against invalid sample docs"
+    )
+    args = parser.parse_args()
+    errors = self_check() if args.self_check else collect_errors(ROOT)
     if errors:
         for error in errors:
             print(f"FAIL: {error}", file=sys.stderr)
         return 1
-    print(f"{ROOT.name}: agent docs hygiene OK")
+    label = "agent docs hygiene self-check" if args.self_check else "agent docs hygiene"
+    print(f"{ROOT.name}: {label} OK")
     return 0
 
 
