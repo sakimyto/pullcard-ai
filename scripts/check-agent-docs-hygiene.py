@@ -23,10 +23,29 @@ BAD_RE = re.compile(
     r"|(?:^|[/._-])(?:meetings?|minutes|mtg|\u8b70\u4e8b\u9332|transcript|conversation-history)(?:[._/-]|$)",
     re.I,
 )
-FENCE = r"^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?^ {0,3}\1[ \t]*$"
-FENCE_RE = re.compile(FENCE, re.M | re.S)
-CODE_RE = re.compile(FENCE + r"|`[^`\n]*`|<!--.*?-->", re.M | re.S)
+FENCE_MARKER_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+CODE_RE = re.compile(r"`[^`\n]*`|<!--.*?-->", re.S)
 LINK_RE = re.compile(r"(?:\]\(\s*|^ {0,3}\[[^\]\n]+\]:\s*)(?:<([^>]+)>|([^\s)]+))", re.M)
+
+
+def strip_fenced_code(text: str) -> str:
+    """Skip fenced blocks through a matching or longer closing fence, or EOF."""
+    outside = []
+    opening = None
+    for line in text.splitlines(keepends=True):
+        match = FENCE_MARKER_RE.match(line)
+        if match:
+            marker = match.group(1)
+            rest = line[match.end():]
+            if opening is not None:
+                if marker.startswith(opening) and not rest.strip(" \t\r\n"):
+                    opening = None
+                continue
+            if marker[0] == "~" or "`" not in rest:
+                opening = marker
+        if opening is None:
+            outside.append(line)
+    return "".join(outside)
 
 
 def check_doc(root: Path, name: str, errors: list[str]) -> None:
@@ -38,14 +57,15 @@ def check_doc(root: Path, name: str, errors: list[str]) -> None:
     raw = source.read_text(encoding="utf-8")
     if HOST_PATH in raw:
         errors.append(f"{name} contains a host-local {HOST_PATH} path")
+    prose = strip_fenced_code(raw)
     if name == "SECURITY.md":
-        sections = len(re.findall(r"^## \S", FENCE_RE.sub("", raw), re.M))
+        sections = len(re.findall(r"^## \S", prose, re.M))
         if sections < MIN_SECURITY_SECTIONS:
             errors.append(
                 f"{name} has {sections} level-2 headings, needs at least {MIN_SECURITY_SECTIONS}"
             )
 
-    text = CODE_RE.sub("", raw)
+    text = CODE_RE.sub("", prose)
     if name == "AGENTS.md" and not re.search(
         rf"(?<!!)\[[^\]\n]+\]\({re.escape(FEATURE_MAP)}\)", text
     ):
@@ -126,9 +146,12 @@ def self_check() -> list[str]:
 
         return mutate
 
-    def drop_section(root: Path) -> None:
-        fenced = "```markdown\n## Example\n```\n"
-        (root / "SECURITY.md").write_text(f"## Access\n\n## Storage\n\n{fenced}", encoding="utf-8")
+    def two_sections_with_example(fenced: str) -> Callable[[Path], None]:
+        def mutate(root: Path) -> None:
+            text = f"## Access\n\n## Storage\n\n{fenced}"
+            (root / "SECURITY.md").write_text(text, encoding="utf-8")
+
+        return mutate
 
     def fill_docs(root: Path) -> None:
         for index in range(MAX_DOCS_MD):
@@ -138,9 +161,9 @@ def self_check() -> list[str]:
     cases: list[tuple[str, Callable[[Path], None], list[str]]] = [
         ("valid docs", lambda root: None, []),
         (
-            "too few security sections",
-            drop_section,
-            [f"SECURITY.md has 2 level-2 headings, needs at least {MIN_SECURITY_SECTIONS}"],
+            "ignore fenced links and resume after a longer closing fence",
+            append("README.md", "```\n[example](example.md)\n````\n[missing](missing.md)\n"),
+            ["README.md: invalid local link missing.md"],
         ),
         (
             "too many docs",
@@ -148,6 +171,20 @@ def self_check() -> list[str]:
             [f"docs contains {MAX_DOCS_MD + 1} Markdown files, limit is {MAX_DOCS_MD}"],
         ),
     ]
+    for label, fenced in (
+        ("matching backticks", "```markdown\n## Example\n```\n"),
+        ("longer closing backticks", "```markdown\n## Example\n````\n"),
+        ("unclosed backticks", "```markdown\n## Example\n"),
+        ("longer closing tildes", "~~~markdown\n## Example\n~~~~\n"),
+    ):
+        cases.append(
+            (
+                f"too few security sections with {label}",
+                two_sections_with_example(fenced),
+                [f"SECURITY.md has 2 level-2 headings, needs at least {MIN_SECURITY_SECTIONS}"],
+            )
+        )
+
     for name in sample:
         cases += [
             (
