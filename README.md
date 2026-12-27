@@ -42,12 +42,12 @@ Or visit the [card builder](https://pullcard.sakimyto.com/) — summon, copy, pa
 
 ### The gallery is opt-in
 
-Anyone can summon anyone's card — the data is public GitHub activity. The **Recently summoned**
-gallery on the homepage is different: you only appear there after installing the GitHub App on
-your own account, which is something only you can do. Uninstall it and your entry drops off by
-itself; no removal request needed.
+Anyone can summon a card by GitHub login. Installing the GitHub App on your own account
+opts you into the **Recently summoned** gallery. After you uninstall it, a successful
+card request that refreshes the data can remove the entry automatically.
 
-> All stats come from **public repositories, last 12 weeks** (`public · 12wk` on the card). Every metric shares the same window, so the card never contradicts itself.
+Card stats cover the last 12 weeks. If the app can read private repositories, their
+activity can affect your public card and share image. See [data access and gallery consent](SECURITY.md).
 
 ## Parameters
 
@@ -61,7 +61,7 @@ itself; no removal request needed.
 
 1. Fork this repo
 2. Create a GitHub App with `Repository contents: read` permission
-3. Install the App on your account
+3. Install the App on your account. Select only public repositories to exclude private activity.
 4. Create the KV namespace and update `wrangler.toml` with its id: `bunx wrangler kv namespace create DEVCARD_KV`
 5. Deploy to Cloudflare Workers:
 
@@ -83,6 +83,8 @@ bun run test && bunx wrangler deploy
 ```
 
 ## Development
+
+See the [feature map](docs/FEATURE_MAP.md) for routes, source files, and verification commands.
 
 ```bash
 bun install
